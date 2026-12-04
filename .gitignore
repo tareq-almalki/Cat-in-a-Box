@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.streamlit/secrets.toml
+data/raw/*
+!data/raw/README.md
+# Processed parquet (~12 MB) is committed so the app deploys without the ~315 MB raw download.
+# It is still produced only by scripts/build_data.py; never edit it by hand.
+.claude/

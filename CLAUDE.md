@@ -1,0 +1,3 @@
+Build the project described in PLAN.md, phase by phase. Do not start a phase until the previous phase's tests pass. For each phase: write the tests first where specified, implement, run `pytest`, and stop for review with a short summary of what was built and any decisions made. Keep all data acquisition in `scripts/build_data.py` — never hand-edit files in `data/`. Use `(lon, lat)` order everywhere inside `src/` and convert to `(lat, lon)` only at the folium boundary in `app.py`. Update METHODOLOGY.md whenever a modeling assumption is introduced or changed. Pin dependency versions.
+
+Local env note: on Windows, keep the virtual environment at a short path outside the project (e.g. `%USERPROFILE%\.venvs\catbox`) if pip fails on long paths (MAX_PATH).
