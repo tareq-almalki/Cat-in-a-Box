@@ -197,3 +197,24 @@ def test_oversized_ladder_param_is_ignored():
     at.run()
     assert not at.exception, at.exception
     assert at.data_editor(key="ladder_hu").value["Category"].tolist() == [3, 4, 5]  # fell back to default
+
+
+def test_shared_link_restores_quake_ladder():
+    at = AppTest.from_file(APP, default_timeout=90)
+    at.query_params["peril"] = "Earthquake"
+    at.query_params["mode_Earthquake"] = "Ladder"
+    at.query_params["lad_eq"] = "7:50,7.9:100"
+    at.run()
+    assert not at.exception, at.exception
+    assert at.data_editor(key="ladder_eq").value["Magnitude"].tolist() == [7.0, 7.9]
+    assert metric(at, "Triggering events") == "2"           # Kanto pair, both ≥ M7
+    assert metric(at, "Expected loss") == "0.8%"           # 1923: 100% + 50%, capped at 100%, over 125 years
+
+
+def test_bad_category_in_shared_ladder_shows_error():
+    at = AppTest.from_file(APP, default_timeout=90)
+    at.query_params["mode_Hurricane"] = "Ladder"
+    at.query_params["lad_hu"] = "7:100"
+    at.run()
+    assert not at.exception, at.exception
+    assert any("Ladder" in e.value for e in at.error)

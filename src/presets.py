@@ -1,8 +1,4 @@
-"""Example boxes so the app is useful immediately.
-
-Coordinates are (lon, lat) rectangles, deliberately simple. They are
-illustrative regions, not the boxes of any real transaction.
-"""
+"""Example boxes: simple (lon, lat) rectangles around exposed regions, not the boxes of real deals."""
 from __future__ import annotations
 
 from dataclasses import dataclass

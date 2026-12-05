@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import math
 
-import numpy as np
 import pandas as pd
 from scipy.stats import chi2
 
@@ -77,15 +76,15 @@ def summarize(events: pd.DataFrame, start_year: int, end_year: int, conf: float 
     rate = annual_rate(n, T)
     lo, hi = garwood_ci(n, T, conf)
     el = expected_loss_empirical(events, start_year, end_year)
-    return dict(
-        start_year=start_year, end_year=end_year, T=T, n=n,
-        rate=rate, rate_lo=lo, rate_hi=hi,
-        p_ge1=p_at_least_one(rate), p_ge1_lo=p_at_least_one(lo), p_ge1_hi=p_at_least_one(hi),
-        empirical_freq=ev["year"].nunique() / T,
-        el_empirical=el,
-        el_poisson=expected_loss_poisson(events, start_year, end_year),
-        spread=implied_spread(el),
-    )
+    return {
+        "start_year": start_year, "end_year": end_year, "T": T, "n": n,
+        "rate": rate, "rate_lo": lo, "rate_hi": hi,
+        "p_ge1": p_at_least_one(rate), "p_ge1_lo": p_at_least_one(lo), "p_ge1_hi": p_at_least_one(hi),
+        "empirical_freq": ev["year"].nunique() / T,
+        "el_empirical": el,
+        "el_poisson": expected_loss_poisson(events, start_year, end_year),
+        "spread": implied_spread(el),
+    }
 
 
 def sensitivity(

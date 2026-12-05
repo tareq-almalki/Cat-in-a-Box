@@ -1,12 +1,12 @@
-"""Saved boxes and the live check: "would this event have triggered your bond?"
+"""Saved boxes, and the live check: would this earthquake have triggered one of them?
 
-Saved boxes are plain, serialisable records (polygon as WKT, (lon, lat)) so
-they can live in Streamlit session state and, later, in share links.
+A saved box is a plain record (polygon as WKT in (lon, lat)), so it fits in Streamlit session state.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
+import numpy as np
 import pandas as pd
 import shapely
 
@@ -24,78 +24,57 @@ STATUS_ORDER = {STATUS_TRIGGERS: 0, STATUS_BELOW: 1, STATUS_OUTSIDE: 2}
 @dataclass(frozen=True)
 class SavedBox:
     name: str
-    peril: str                                   # "hurricane" | "earthquake"
-    wkt: str                                     # polygon, (lon, lat)
-    tiers: tuple[tuple[float, float], ...]       # (threshold, payout 0–1); kt or magnitude
-    max_depth_km: float | None = None            # earthquakes only
-    note: str = field(default="", compare=False)
+    peril: str                              # "hurricane" or "earthquake"
+    wkt: str                                # polygon in (lon, lat)
+    tiers: tuple[tuple[float, float], ...]  # (threshold, payout 0–1); kt or magnitude
+    max_depth_km: float | None = None       # earthquakes only
 
     @property
     def polygon(self):
         return shapely.from_wkt(self.wkt)
 
-    @property
-    def ladder(self) -> Ladder:
-        return Ladder(self.tiers)
-
     def describe(self) -> str:
-        unit = "kt" if self.peril == "hurricane" else "M"
-        tiers = ", ".join(
-            (f"M{t:g}" if unit == "M" else f"{t:g} kt") + f" → {p:.0%}" for t, p in self.tiers
-        )
-        depth = f", depth ≤ {self.max_depth_km:g} km" if self.max_depth_km is not None else ""
-        return tiers + depth
+        fmt = (lambda t: f"M{t:g}") if self.peril == "earthquake" else (lambda t: f"{t:g} kt")
+        text = ", ".join(f"{fmt(t)} → {p:.0%}" for t, p in self.tiers)
+        return text + (f", depth ≤ {self.max_depth_km:g} km" if self.max_depth_km is not None else "")
 
 
 def default_saved_boxes() -> list[SavedBox]:
-    """Earthquake presets with the default trigger, so the Live tab has
-    something to check against before the user saves their own."""
-    return [
-        SavedBox(p.name, "earthquake", p.polygon.wkt,
-                 tiers=((config.QUAKE_DEFAULT_MIN_MAG, 1.0),),
-                 max_depth_km=config.QUAKE_DEFAULT_MAX_DEPTH_KM, note="example")
-        for p in presets_for("earthquake")
-    ]
+    """The earthquake presets with the default trigger, so the Live tab has boxes from the start."""
+    return [SavedBox(p.name, "earthquake", p.polygon.wkt, ((config.QUAKE_DEFAULT_MIN_MAG, 1.0),),
+                     config.QUAKE_DEFAULT_MAX_DEPTH_KM)
+            for p in presets_for("earthquake")]
 
 
 def check_live(feed: pd.DataFrame, boxes: list[SavedBox]) -> pd.DataFrame:
-    """One row per feed event, with:
-      status  — triggers / in box, below trigger / outside saved boxes
-      boxes   — names of the boxes involved (those it triggers if any, else
-                those it's inside), comma-separated
-      payout  — the largest payout among triggered boxes (0 if none)
-    "Inside" means epicenter in the polygon; the depth limit is part of the
-    trigger, so a too-deep event inside the box is "below trigger".
-    Hurricane boxes are ignored.
+    """The feed with three added columns:
+
+    status  triggers / in box, below trigger / outside saved boxes
+    boxes   the boxes it triggers, or else the boxes it falls in (comma-separated)
+    payout  the largest payout among the boxes it triggers
+
+    "In a box" means the epicenter is inside. The depth limit is part of the trigger,
+    so an event inside a box but too deep is "below trigger". Hurricane boxes are skipped.
     """
-    out = feed.copy()
-    out["status"] = STATUS_OUTSIDE
-    out["boxes"] = ""
-    out["payout"] = 0.0
-    if len(out) == 0:
-        return out
-    trig: dict[str, list[str]] = {}
+    triggered: dict[str, list[str]] = {}
     inside: dict[str, list[str]] = {}
+    payout: dict[str, float] = {}
     for b in boxes:
         if b.peril != "earthquake":
             continue
-        hits = quake_crossings(feed, b.polygon, max_depth_km=None)
-        lad = b.ladder
-        for r in hits.itertuples():
-            depth_ok = b.max_depth_km is None or (pd.notna(r.depth_km) and r.depth_km <= b.max_depth_km)
-            pay = lad.payout(r.mag) if depth_ok else 0.0
+        ladder = Ladder(b.tiers)
+        for r in quake_crossings(feed, b.polygon).itertuples():
+            deep = b.max_depth_km is not None and not r.depth_km <= b.max_depth_km
+            pay = 0.0 if deep else ladder.payout(r.mag)
             if pay > 0:
-                trig.setdefault(r.id, []).append(b.name)
-                idx = out.index[out.id == r.id]
-                out.loc[idx, "payout"] = out.loc[idx, "payout"].clip(lower=pay)
+                triggered.setdefault(r.id, []).append(b.name)
+                payout[r.id] = max(payout.get(r.id, 0.0), pay)
             else:
                 inside.setdefault(r.id, []).append(b.name)
-    for i, names in inside.items():
-        m = out.id == i
-        out.loc[m, "status"] = STATUS_BELOW
-        out.loc[m, "boxes"] = ", ".join(names)
-    for i, names in trig.items():
-        m = out.id == i
-        out.loc[m, "status"] = STATUS_TRIGGERS
-        out.loc[m, "boxes"] = ", ".join(names)
-    return out
+
+    ids = feed["id"]
+    return feed.assign(
+        status=np.select([ids.isin(triggered), ids.isin(inside)], [STATUS_TRIGGERS, STATUS_BELOW], STATUS_OUTSIDE),
+        boxes=[", ".join(triggered.get(i) or inside.get(i) or []) for i in ids],
+        payout=ids.map(payout).fillna(0.0).astype(float),
+    )

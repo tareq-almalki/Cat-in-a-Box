@@ -1,21 +1,11 @@
-"""Hurricane track × polygon crossing.
+"""Geometry: cyclone tracks and earthquake epicenters against a box.
 
-Convention: all coordinates are (lon, lat). Polygons are Shapely geometries in
-plain lon/lat degrees (planar; fine away from the antimeridian and poles).
-
-Method (see METHODOLOGY.md §3)
-------------------------------
-Between consecutive fixes, position (lon, lat) and wind are interpolated
-linearly in time. Each segment is clipped exactly against the polygon, giving
-the fraction intervals [a, b] of the segment that lie inside. Because wind is
-linear along a segment, its maximum over any interval is at one of the
-interval's endpoints, so evaluating the endpoints gives the *exact* max wind
-inside the box. This is the limit of the plan's "densify every 15 minutes"
-approach and cannot miss a short corner clip between samples.
-
-Status between fixes: each interpolated point takes the status of the nearer
-fix in time (first half of a segment → start fix, second half → end fix).
-With tropical_only=True, only portions with a tropical status count.
+Coordinates are (lon, lat) in plain degrees. Between fixes, position and wind
+are interpolated linearly in time. Each track segment is clipped exactly to
+the polygon; since wind is linear along a segment, its maximum inside the box
+is at an entry/exit point or a fix, so checking those gives the exact maximum.
+Between fixes, a point takes the status of the nearer fix in time.
+See METHODOLOGY.md §3.
 """
 from __future__ import annotations
 
@@ -36,14 +26,6 @@ RESULT_COLUMNS = [
 ]
 
 
-def _empty_result() -> dict:
-    return dict(
-        triggered_geometry=False, max_wind_in_box=np.nan, max_wind_time=pd.NaT,
-        max_wind_point=None, entry_time=pd.NaT, entry_point=None,
-        status_in_box=None, landfall_in_box=False,
-    )
-
-
 def _parts(geom: BaseGeometry):
     if geom.is_empty:
         return []
@@ -56,12 +38,12 @@ def _parts(geom: BaseGeometry):
 
 
 def wrap_copies(polygon: BaseGeometry) -> list[BaseGeometry]:
-    """The polygon and its copies shifted by ±360° of longitude.
+    """The polygon plus copies shifted ±360° in longitude.
 
-    Tracks and boxes near the antimeridian can be written either way: IBTrACS
-    keeps a track continuous (182°E rather than −178°), a quake feed uses
-    −180..180, and a drawn box may extend past ±180. Testing against all three
-    copies makes those agree. Away from ±180 the extra copies never match."""
+    Near the date line the same place can be written two ways: IBTrACS keeps tracks
+    continuous (182°E, not −178°), the quake feed uses −180..180, and a drawn box can
+    extend past ±180. Testing all three copies makes them agree; elsewhere the extra
+    copies match nothing."""
     return [polygon, shapely.affinity.translate(polygon, xoff=360.0),
             shapely.affinity.translate(polygon, xoff=-360.0)]
 
@@ -81,13 +63,11 @@ def _inside_intervals(line: LineString, polygon: BaseGeometry) -> list[tuple[flo
 
 def storm_crossing(fixes: pd.DataFrame, polygon: BaseGeometry, tropical_only: bool = True,
                    _prewrapped: bool = False) -> dict:
-    """Crossing result for one storm.
+    """How one storm's track meets the polygon.
 
-    Returns dict with: triggered_geometry, max_wind_in_box, max_wind_time,
-    max_wind_point (lon, lat), entry_time, entry_point (lon, lat),
-    status_in_box (status at the max-wind point), landfall_in_box.
-    `triggered_geometry` means the (eligible part of the) track touches the
-    polygon; whether it pays is decided in triggers.py.
+    Returns triggered_geometry (the eligible track touches the box), max_wind_in_box,
+    max_wind_time, max_wind_point, entry_time, entry_point, status_in_box (status at
+    the wind maximum) and landfall_in_box. Whether it pays is decided in triggers.py.
     """
     f = fixes.sort_values("datetime", kind="stable")
     lon = f["lon"].to_numpy(float)
@@ -97,16 +77,18 @@ def storm_crossing(fixes: pd.DataFrame, polygon: BaseGeometry, tropical_only: bo
     rid = f["record_id"].astype(str).to_numpy() if "record_id" in f else np.full(len(f), "")
     t_ns = f["datetime"].to_numpy("datetime64[ns]").astype("int64").astype(float)
     n = len(f)
-    res = _empty_result()
+    res = {"triggered_geometry": False, "max_wind_in_box": np.nan, "max_wind_time": pd.NaT,
+           "max_wind_point": None, "entry_time": pd.NaT, "entry_point": None,
+           "status_in_box": None, "landfall_in_box": False}
     if n == 0:
         return res
 
-    if not _prewrapped:  # crossings() wraps and prepares once for all storms
+    if not _prewrapped:  # crossings() does this once for all storms
         polygon = wrapped(polygon)
         shapely.prepare(polygon)
     ok = np.ones(n, bool) if not tropical_only else np.isin(status, list(config.TROPICAL_STATUSES))
 
-    # candidate points: (time_ns, lon, lat, wind, status)
+    # Points where the eligible track enters, leaves or sits in the box: (time_ns, lon, lat, wind, status).
     cands: list[tuple[float, float, float, float, str]] = []
 
     def add(i: int, frac: float, st: str) -> None:
@@ -135,16 +117,12 @@ def storm_crossing(fixes: pd.DataFrame, polygon: BaseGeometry, tropical_only: bo
         hit = shapely.intersects(lines, polygon)
         for i in np.flatnonzero(hit & (ok[:-1] | ok[1:])):
             line = lines[i]
-            if line.length == 0:
-                intervals = [(0.0, 1.0)]
-            else:
-                intervals = _inside_intervals(line, polygon)
+            intervals = [(0.0, 1.0)] if line.length == 0 else _inside_intervals(line, polygon)
             for a, b in intervals:
-                # first half [0, 0.5) belongs to the start fix's status
+                # [0, 0.5) has the start fix's status, [0.5, 1] the end fix's
                 if ok[i] and a < 0.5:
                     add(i, a, status[i])
                     add(i, min(b, 0.5), status[i])
-                # second half [0.5, 1] belongs to the end fix's status
                 if ok[i + 1] and b >= 0.5:
                     add(i, max(a, 0.5), status[i + 1])
                     add(i, b, status[i + 1])
@@ -179,7 +157,7 @@ def storm_crossing(fixes: pd.DataFrame, polygon: BaseGeometry, tropical_only: bo
 
 
 def _ts(ns: float) -> pd.Timestamp:
-    # round to the second to avoid float noise (e.g. 1:59:59.999999)
+    """Rounded to the second, so float noise doesn't give times like 1:59:59.999999."""
     return pd.Timestamp(int(round(ns / 1e9)), unit="s", tz="UTC")
 
 
@@ -189,14 +167,12 @@ def crossings(
     tropical_only: bool = True,
     storms: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """All storms whose (eligible) track touches the polygon, one row each.
+    """One row per storm whose eligible track touches the polygon.
 
-    `storms` is the per-storm bbox table (hurdat_atl_storms.parquet); if not
-    given it is computed from `tracks`. Storms whose bbox misses the polygon's
-    bbox are skipped before any Shapely work.
-
-    `year` is the year of the in-box maximum wind (falls back to entry time),
-    so a storm straddling New Year is counted in the year it hit the box.
+    `storms` is the per-storm bounding-box table built with the tracks (computed
+    here if missing); storms whose box misses the polygon are skipped early.
+    `year` is the year of the in-box wind maximum (or of entry if the wind is
+    unknown), so a storm that spans New Year counts in the year it hit the box.
     """
     if storms is None:
         storms = tracks.groupby("storm_id").agg(
@@ -220,27 +196,22 @@ def crossings(
             continue
         when = r["max_wind_time"] if pd.notna(r["max_wind_time"]) else r["entry_time"]
         mp = r["max_wind_point"] or (np.nan, np.nan)
-        rows.append(dict(
-            storm_id=sid,
-            name=fx["name"].iloc[0],
-            year=int(when.year),
-            max_wind_in_box=r["max_wind_in_box"],
-            max_wind_time=r["max_wind_time"],
-            max_wind_lon=mp[0], max_wind_lat=mp[1],
-            entry_time=r["entry_time"],
-            entry_lon=r["entry_point"][0], entry_lat=r["entry_point"][1],
-            status_in_box=r["status_in_box"],
-            landfall_in_box=r["landfall_in_box"],
-            lifetime_max_wind=float(fx["wind_kt"].max()),
-        ))
+        rows.append({
+            "storm_id": sid, "name": fx["name"].iloc[0], "year": int(when.year),
+            "max_wind_in_box": r["max_wind_in_box"], "max_wind_time": r["max_wind_time"],
+            "max_wind_lon": mp[0], "max_wind_lat": mp[1],
+            "entry_time": r["entry_time"], "entry_lon": r["entry_point"][0], "entry_lat": r["entry_point"][1],
+            "status_in_box": r["status_in_box"], "landfall_in_box": r["landfall_in_box"],
+            "lifetime_max_wind": float(fx["wind_kt"].max()),
+        })
     return pd.DataFrame(rows, columns=RESULT_COLUMNS)
 
 
 def polygon_from_geojson(obj) -> BaseGeometry | None:
-    """Polygon from a GeoJSON Feature or geometry (coordinates are [lon, lat]).
+    """Polygon from a GeoJSON Feature or geometry ([lon, lat]).
 
-    Repairs self-intersections, shifts shapes drawn on a repeated world copy
-    back into [-180, 180], and returns None for anything without area.
+    Repairs self-intersections, moves shapes drawn on a repeated world copy back
+    near −180..180, and returns None for anything without area.
     """
     if not obj:
         return None
@@ -269,9 +240,9 @@ def quake_crossings(
     polygon: BaseGeometry,
     max_depth_km: float | None = None,
 ) -> pd.DataFrame:
-    """Earthquakes whose epicenter is inside (or on the edge of) the polygon
-    and, if `max_depth_km` is given, whose hypocenter depth is ≤ it.
-    Events with unknown depth fail a depth limit."""
+    """Earthquakes with the epicenter inside or on the polygon and, if given, depth ≤ max_depth_km.
+
+    An unknown depth fails a depth limit."""
     if len(quakes) == 0:
         return quakes.copy()
     q = quakes if max_depth_km is None else quakes[quakes.depth_km <= max_depth_km]
@@ -287,7 +258,7 @@ def quake_crossings(
 
 
 def box_size_problem(poly: BaseGeometry) -> str | None:
-    """Why a user-supplied box is refused, or None if it's acceptable."""
+    """The reason a user's box is refused, or None if it's fine."""
     n = sum(len(g.exterior.coords) - 1 for g in _parts(poly) if g.geom_type == "Polygon")
     if n > config.MAX_BOX_VERTICES:
         return f"That shape has {n} corners; the limit is {config.MAX_BOX_VERTICES}."
@@ -298,8 +269,9 @@ def box_size_problem(poly: BaseGeometry) -> str | None:
 
 
 def polygon_to_param(poly: BaseGeometry, ndigits: int = 3) -> str:
-    """Compact URL form of a polygon's exterior: 'lon,lat;lon,lat;…' (closing
-    point dropped). For multipolygons, the largest part is kept."""
+    """URL form of the exterior ring, 'lon,lat;lon,lat;…' without the closing point.
+
+    A multipolygon keeps only its largest part."""
     if hasattr(poly, "geoms"):
         poly = max(poly.geoms, key=lambda g: g.area)
     pts = list(poly.exterior.coords)[:-1]
@@ -307,9 +279,9 @@ def polygon_to_param(poly: BaseGeometry, ndigits: int = 3) -> str:
 
 
 def polygon_from_param(text: str) -> BaseGeometry | None:
-    """Inverse of polygon_to_param; None for anything malformed or arealess."""
+    """Inverse of polygon_to_param. None for anything malformed or without area."""
     try:
-        if len(text) > 30 * config.MAX_BOX_VERTICES:  # refuse oversized input before parsing it
+        if len(text) > 30 * config.MAX_BOX_VERTICES:  # refuse oversized input before parsing
             return None
         pts = [tuple(float(v) for v in p.split(",")) for p in text.split(";") if p]
         if not 3 <= len(pts) <= config.MAX_BOX_VERTICES or any(len(p) != 2 for p in pts):

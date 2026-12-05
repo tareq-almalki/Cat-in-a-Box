@@ -1,30 +1,31 @@
 # Cat-in-a-Box: Parametric Trigger Explorer
 
-Draw a box, pick a peril and a trigger rule, and see every historical event that would have paid out,
-with annual trigger rate, P(≥1 per year), expected loss and an illustrative spread range.
-History-based and transparent — see [METHODOLOGY.md](METHODOLOGY.md). Build plan: [PLAN.md](PLAN.md).
+Draw a box on a map, choose a peril and a trigger, and see every recorded event that would have paid,
+with the annual trigger rate, the chance of at least one trigger a year, expected loss and an illustrative
+spread. The numbers come from the historical record alone; [METHODOLOGY.md](METHODOLOGY.md) explains every
+rule and formula.
 
-**Status:** Phase 5 complete. Atlantic hurricanes (NOAA HURDAT2), global tropical cyclones (IBTrACS),
-earthquakes (USGS ComCat), a live earthquake check, and shareable links.
+Data: Atlantic hurricanes from NOAA HURDAT2, cyclones in other basins from IBTrACS, earthquakes from the
+USGS ComCat catalog, and USGS's live earthquake feed.
 
 ![Trigger Explorer: Miami-Dade, Cat 3+, since 1900](docs/img/explorer-miami.jpg)
 
-In the app:
-- **Trigger Explorer.** Pick Hurricane (Atlantic or global track data) or Earthquake, then a preset box or your
-  own (rectangle/polygon tools, top-left of the map). Set the trigger: a minimum category or magnitude (plus a
-  maximum depth for earthquakes), or a payout ladder, and a start year. You get the triggering events on the
-  map, the event table, λ̂ with its 95% CI, P(≥1/yr), expected loss, an illustrative spread range, payouts by
-  year and a start-year sensitivity chart. **Save box** keeps the box and trigger for the Live tab;
-  **Share**: the page address carries every setting, including a drawn box.
-- **Live Quakes.** USGS's real-time feed, with every event checked against your saved earthquake boxes:
-  would it have triggered?
-- **Methodology.** Every assumption and formula.
+## What the app does
 
-| Global cyclones across the date line (Fiji) | Live earthquakes vs saved boxes |
+- **Trigger Explorer.** Choose Hurricane (Atlantic or global tracks) or Earthquake, then a preset box or one
+  you draw with the tools at the top left of the map. Set a minimum category or magnitude (and a maximum
+  depth for earthquakes) or a payout ladder, and a start year. You get the triggering events on the map
+  and in a table, the annual rate λ̂ with its 95% interval, P(≥1 per year), expected loss, an
+  illustrative spread, payouts by year and a start-year sensitivity chart. **Save box** keeps a box for
+  the Live tab. To share a view, copy the page address: it holds every setting, including a drawn box.
+- **Live Quakes.** USGS's real-time feed, with each earthquake checked against your saved boxes.
+- **Methodology.** The rules and formulas.
+
+| Cyclones across the date line (Fiji) | Live earthquakes against saved boxes |
 |---|---|
 | ![Fiji, IBTrACS](docs/img/explorer-fiji-ibtracs.jpg) | ![Live Quakes](docs/img/live-quakes.jpg) |
 
-Command-line version of the same analysis:
+The same analysis runs from the command line:
 
 ```bash
 python scripts/explore.py --preset miami --cat 3 --start 1900
@@ -32,33 +33,27 @@ python scripts/explore.py --ladder 3:25 4:50 5:100
 python scripts/show_storm.py AL092022        # one storm's track
 ```
 
-## Run
+## Running it
 
 ```bash
-python -m venv .venv && .venv/Scripts/activate      # or source .venv/bin/activate
+python -m venv .venv && .venv/Scripts/activate      # or: source .venv/bin/activate
 pip install -r requirements.txt
-python scripts/build_data.py        # HURDAT2, USGS M5+ catalog, IBTrACS (~315 MB raw, a few minutes) → data/processed/*.parquet
 pytest
 streamlit run app.py
 ```
 
-`build_data.py --latest` uses the newest HURDAT2 revision on the NHC site instead of the pinned one.
-Real-data tests skip (rather than fail) until the data build has been run.
+The processed data is in the repository. To rebuild it from the sources (about 315 MB of downloads), run
+`python scripts/build_data.py`; add `--latest` to use the newest HURDAT2 revision instead of the pinned one.
+Tests that need the data skip until it exists.
 
 ## Conventions
 
-- `data/processed/` is committed for deployment, but every file in it is written by
-  `scripts/build_data.py`; never edit it by hand. Raw downloads stay out of git; `data/raw/README.md`
-  records what was downloaded and when.
-
-- Inside `src/`, coordinates are always `(lon, lat)`; conversion to `(lat, lon)` happens only at the folium
-  boundary in `app.py`.
-- All data acquisition is in `scripts/build_data.py`; nothing in `data/` is hand-edited.
+- Code in `src/` uses `(lon, lat)`. Only `app.py` converts to folium's `(lat, lon)`.
+- Only `scripts/build_data.py` writes to `data/`. The processed files are committed so the app can be
+  deployed; raw downloads stay out of git, and `data/raw/README.md` records what was downloaded and when.
 
 ## Deploying to Streamlit Community Cloud
 
-1. Push this repository to GitHub.
-2. The processed data the app reads (`data/processed/*.parquet`, about 12 MB) is committed, so no data
-   build is needed on Cloud. To refresh it, run `python scripts/build_data.py` and commit the new files.
-3. On https://share.streamlit.io choose the repo, branch and `app.py`, and pick Python 3.13 under
-   *Advanced settings*. `requirements.txt` is already pinned.
+On https://share.streamlit.io, choose this repository, the `master` branch and `app.py`, and pick
+Python 3.13 under *Advanced settings*. No data build is needed. To refresh the data later, run
+`python scripts/build_data.py` and commit the new files.

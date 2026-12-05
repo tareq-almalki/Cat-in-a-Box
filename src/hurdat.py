@@ -1,7 +1,6 @@
 """HURDAT2 parsing.
 
-Pure functions: text in, DataFrame out. No network access here; downloading
-lives in scripts/build_data.py.
+Text in, DataFrame out; downloading happens in scripts/build_data.py.
 
 Format reference: https://www.nhc.noaa.gov/data/hurdat/hurdat2-format-atl-1851-2021.pdf
   header: BBNNYYYY, NAME, N_LINES,
@@ -126,9 +125,8 @@ def parse_hurdat2(source: str | PathLike) -> pd.DataFrame:
 
 
 def storm_summary(df: pd.DataFrame) -> pd.DataFrame:
-    """One row per storm: bounding box (lon/lat) for fast prefiltering, plus
-    lifetime stats for display. The bbox is used to skip storms before any
-    Shapely work; lifetime max wind is NOT used for triggering."""
+    """One row per storm: its bounding box, used to skip storms that can't reach a box,
+    plus lifetime figures for display. Lifetime peak wind never decides a trigger."""
     g = df.groupby("storm_id", sort=True)
     out = g.agg(
         name=("name", "first"),

@@ -77,3 +77,8 @@ class TestApplyTrigger:
         cx = pd.DataFrame(columns=["storm_id", "name", "year", "max_wind_time", "max_wind_in_box", "landfall_in_box"])
         ev = apply_trigger(cx, simple_ladder(96))
         assert len(ev) == 0 and "payout" in ev.columns
+
+
+def test_highest_tier_reached_wins_even_if_payouts_are_not_increasing():
+    lad = Ladder([(96, 0.5), (113, 0.25)])
+    assert lad.payout(120) == 0.25
