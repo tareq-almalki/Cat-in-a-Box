@@ -18,11 +18,12 @@ import streamlit as st
 from folium.plugins import Draw
 from streamlit_folium import st_folium
 
-from src import config
+from src import config, explain
 from src import quakes as qk
 from src.geometry import (
     box_size_problem, crossings, polygon_from_geojson, polygon_from_param, polygon_to_param, quake_crossings,
 )
+from src.lessons import LESSONS, LESSONS_BY_KEY
 from src.live import (
     STATUS_BELOW, STATUS_ORDER, STATUS_OUTSIDE, STATUS_TRIGGERS, SavedBox, check_live, default_saved_boxes,
 )
@@ -171,6 +172,8 @@ DATASETS = {
 ss = st.session_state
 ss.setdefault("drawn_wkt", None)
 ss.setdefault("saved_boxes", default_saved_boxes())
+ss.setdefault("lesson", None)          # key of the lesson that last opened the Explorer
+ss.setdefault("lessons_opened", set())
 if pending := ss.pop("switch_to_custom", None):
     ss[pending] = CUSTOM  # a box selectbox key; must be set before that widget is created
 if ss.drawn_wkt is None and (shared := st.query_params.get("poly")):
@@ -295,6 +298,11 @@ with st.sidebar:
 
 
 # --- Explorer pieces ------------------------------------------------------------------------------
+def show_math(col, key: str, text: str) -> None:
+    with col.popover("Show the math", icon=":material/calculate:", type="tertiary", key=f"math_{key}"):
+        st.markdown(text)
+
+
 def metric_row(s: dict, n_considered: int, noun: str) -> None:
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Triggering events", s["n"], help=f"In {s['start_year']}–{s['end_year']} (T = {s['T']} years).")
@@ -309,6 +317,11 @@ def metric_row(s: dict, n_considered: int, noun: str) -> None:
     c5.metric("Illustrative spread", f"{s['spread'][2]:.0%}–{s['spread'][4]:.0%}",
               help="EL × 2 to EL × 4, a common range of market multiples. Not a price.")
     c5.caption(f"{pct(s['spread'][2])}–{pct(s['spread'][4])} · 2x–4x EL · not a price")
+    show_math(c1, "events", explain.triggering_events(s, n_considered, noun))
+    show_math(c2, "rate", explain.annual_rate(s) + "\n\n---\n\n" + explain.confidence_interval(s))
+    show_math(c3, "p_ge1", explain.p_at_least_one(s))
+    show_math(c4, "el", explain.expected_loss(s))
+    show_math(c5, "spread", explain.spread(s))
 
 
 def legend(items: list[tuple[str, str, str]]) -> None:
@@ -442,7 +455,21 @@ def sensitivity_section(ev_all: pd.DataFrame) -> None:
     st.caption(ds.caveat)
 
 
+def lesson_banner() -> None:
+    """While a lesson is active, remind the learner what to try and offer the way back."""
+    if (lesson := LESSONS_BY_KEY.get(ss.lesson)) is None:
+        return
+    with st.container(border=True):
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.markdown(f":material/school: **Lesson: {lesson.title}**", width="stretch")
+            st.button("Back to lesson", icon=":material/arrow_back:", on_click=go_to_tab, args=("Learn",),
+                      key="banner_back")
+            st.button("Close", icon=":material/close:", on_click=end_lesson, key="banner_close", type="tertiary")
+        st.markdown(f"**Try it.** {lesson.try_it}")
+
+
 def render_explorer() -> None:
+    lesson_banner()
     if {"hurdat": hurdat, "ibtracs": ibtracs, "quakes": catalog}[ds.key] is None:
         st.error(f"This dataset hasn't been built. Run `python scripts/build_data.py --only {ds.key}`.",
                  title="No data")
@@ -613,12 +640,56 @@ def render_live() -> None:
             st.rerun()
 
 
+# --- Learn tab ------------------------------------------------------------------------------------
+def go_to_tab(label: str) -> None:
+    ss.tab = label
+
+
+def end_lesson() -> None:
+    ss.lesson = None
+
+
+def open_lesson(key: str) -> None:
+    """Button callback: set the Explorer's widgets to the lesson's settings, then switch to the Explorer.
+    Callbacks run before any widget is created, so their keys can still be assigned."""
+    for widget_key, value in LESSONS_BY_KEY[key].settings.items():
+        ss[widget_key] = value
+    ss.lesson = key
+    ss.lessons_opened = ss.lessons_opened | {key}
+    ss.tab = "Trigger Explorer"
+
+
+def render_learn() -> None:
+    st.markdown("### Learn how parametric triggers work")
+    st.markdown("Each lesson takes a few minutes. **Open in the Explorer** sets up the map and controls for "
+                "that lesson, so you can see the idea in real historical data and then change it yourself. "
+                "In the Explorer, **Show the math** under any number shows how it was calculated.")
+    opened = len(ss.lessons_opened & LESSONS_BY_KEY.keys())
+    st.progress(opened / len(LESSONS), text=f"{opened} of {len(LESSONS)} lessons opened in the Explorer")
+    for i, lesson in enumerate(LESSONS, start=1):
+        done = " :material/check_circle:" if lesson.key in ss.lessons_opened else ""
+        with st.expander(f"{i}. {lesson.title}{done}", icon=f":material/{lesson.icon}:",
+                         expanded=lesson.key == ss.lesson):
+            st.caption(lesson.summary)
+            st.markdown(lesson.body)
+            with st.container(border=True):
+                st.markdown(f"**Try it.** {lesson.try_it}")
+                st.button("Open in the Explorer", icon=":material/map:", type="primary",
+                          key=f"open_{lesson.key}", on_click=open_lesson, args=(lesson.key,))
+            st.markdown(f"**Check yourself.** {lesson.question}")
+            with st.popover("Show answer", icon=":material/lightbulb:", key=f"answer_{lesson.key}"):
+                st.markdown(lesson.answer)
+
+
 # --- Tabs: only the open tab runs (the Live tab makes a network call) ------------------------------
-tab_explore, tab_live, tab_method = st.tabs(["Trigger Explorer", "Live Quakes", "Methodology"],
-                                            on_change="rerun", key="tab")
+tab_explore, tab_learn, tab_live, tab_method = st.tabs(["Trigger Explorer", "Learn", "Live Quakes", "Methodology"],
+                                                       on_change="rerun", key="tab")
 if tab_explore.open:
     with tab_explore:
         render_explorer()
+if tab_learn.open:
+    with tab_learn:
+        render_learn()
 if tab_live.open:
     with tab_live:
         render_live()

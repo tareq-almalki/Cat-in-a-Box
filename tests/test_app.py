@@ -11,6 +11,7 @@ from streamlit.testing.v1 import AppTest
 
 from src import config
 from src import quakes as qk
+from src.lessons import LESSONS
 
 pytestmark = [
     pytest.mark.data,
@@ -218,3 +219,33 @@ def test_bad_category_in_shared_ladder_shows_error():
     at.run()
     assert not at.exception, at.exception
     assert any("Ladder" in e.value for e in at.error)
+
+
+# --- Learn tab and "Show the math" ------------------------------------------------------
+def test_show_the_math_popovers():
+    at = run()
+    assert sum(p.proto.popover.label == "Show the math" for p in at.get("popover")) == 5
+    assert any(r"\frac{13}{" in m.value for m in at.markdown)  # Miami: 13 events over T years
+
+
+def test_learn_tab_lists_lessons():
+    at = run(lambda a: a.session_state.__setitem__("tab", "Learn"))
+    assert len(at.expander) == len(LESSONS)
+
+
+def test_lesson_opens_explorer_with_its_settings():
+    at = run(lambda a: a.session_state.__setitem__("tab", "Learn"),
+             lambda a: a.button(key="open_earthquakes").click())
+    assert at.session_state["tab"] == "Trigger Explorer"
+    assert at.button_group(key="peril").value == "Earthquake"
+    assert at.selectbox(key="box_Earthquake").value == "Tokyo region"
+    assert int(metric(at, "Triggering events")) >= 2
+    assert any("Lesson: Earthquake triggers" in m.value for m in at.markdown)
+    at.button(key="banner_close").click().run()
+    assert not any("Lesson:" in m.value for m in at.markdown)
+
+
+def test_lesson_changes_start_year():
+    at = run(lambda a: a.session_state.__setitem__("tab", "Learn"),
+             lambda a: a.button(key="open_uncertainty").click())
+    assert at.slider(key="start_Hurricane").value == 1966

@@ -18,6 +18,10 @@ USGS ComCat catalog, and USGS's live earthquake feed.
   and in a table, the annual rate λ̂ with its 95% interval, P(≥1 per year), expected loss, an
   illustrative spread, payouts by year and a start-year sensitivity chart. **Save box** keeps a box for
   the Live tab. To share a view, copy the page address: it holds every setting, including a drawn box.
+  **Show the math** under each number shows its formula with that view's numbers filled in.
+- **Learn.** Eight short lessons (parametric insurance, cat-in-a-box triggers, the annual rate, confidence
+  intervals, expected loss and ladders, basis risk, earthquake triggers, pricing). Each one opens the Explorer
+  already set up for it, with a "try it" prompt and a self-check question.
 - **Live Quakes.** USGS's real-time feed, with each earthquake checked against your saved boxes.
 - **Methodology.** The rules and formulas.
 
