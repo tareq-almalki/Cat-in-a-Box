@@ -122,7 +122,7 @@ def cached_near_misses(poly_wkt: str, dataset: str, tropical_only: bool, max_dep
     tracks, _ = load_tracks(dataset)
     return cyclone_near_misses(cached_crossings(poly_wkt, tropical_only, dataset),
                                cached_crossings(wide, tropical_only, dataset), tracks, triggered, threshold, poly,
-                               start, end)
+                               start, end, tropical_only=tropical_only)
 
 
 @st.cache_data(max_entries=4)

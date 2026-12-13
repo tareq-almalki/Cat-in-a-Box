@@ -3,8 +3,8 @@
 Three kinds, checked in this order, one per event:
 
 outside the box  reached the trigger threshold within NEAR_MISS_KM of the box, but not inside it
-                 (cyclones: strongest wind of the eligible track in the widened box, with the distance being the
-                 track's closest approach to the box; quakes: the epicentre)
+                 (cyclones: strongest wind of the eligible track in the widened box, with the distance being
+                 the eligible track's closest approach to the box; quakes: the epicentre)
 too deep         earthquakes only: in the box and strong enough, but deeper than the depth limit
 just below       in the box, but up to NEAR_MISS_KT (cyclones) or NEAR_MISS_MAG (quakes) short of the threshold
 
@@ -18,7 +18,7 @@ import math
 import numpy as np
 import pandas as pd
 from shapely.affinity import affine_transform
-from shapely.geometry import LineString, Point
+from shapely.geometry import MultiLineString, Point
 from shapely.ops import nearest_points
 from shapely.geometry.base import BaseGeometry
 
@@ -67,11 +67,28 @@ def distance_km(poly: BaseGeometry, lon: float, lat: float) -> float:
     return best
 
 
-def closest_approach(poly: BaseGeometry, lons, lats) -> tuple[float, float, float]:
-    """(distance km, lon, lat) of the point of a track nearest the box."""
+def eligible_track(fixes: pd.DataFrame, tropical_only: bool = True) -> BaseGeometry | None:
+    """The part of a track the trigger can use, as geometry.py sees it: with the tropical-phase filter on, each
+    leg's first half takes the start fix's status and its second half the end fix's. None if no part is eligible."""
+    f = fixes.sort_values("datetime", kind="stable")
+    pts = f[["lon", "lat"]].to_numpy(float)
+    ok = (f["status"].astype(str).isin(config.TROPICAL_STATUSES).to_numpy() if tropical_only
+          else np.ones(len(f), bool))
+    if len(pts) == 1:
+        return Point(pts[0]) if ok[0] else None
+    pieces = []
+    for i in range(len(pts) - 1):
+        mid = (pts[i] + pts[i + 1]) / 2
+        if ok[i]:
+            pieces.append([pts[i], mid])
+        if ok[i + 1]:
+            pieces.append([mid, pts[i + 1]])
+    return MultiLineString(pieces) if pieces else None
+
+
+def closest_approach(poly: BaseGeometry, line: BaseGeometry) -> tuple[float, float, float]:
+    """(distance km, lon, lat) of the point of a track (any geometry in lon/lat) nearest the box."""
     fwd, back = _to_km(poly)
-    pts = list(zip(lons, lats, strict=True))
-    line = Point(pts[0]) if len(pts) == 1 else LineString(pts)
     line_km = affine_transform(line, fwd)
     best = None
     for c in wrap_copies(poly):
@@ -95,9 +112,10 @@ def _cat(kt: float) -> str:
 
 def cyclone_near_misses(in_box: pd.DataFrame, widened: pd.DataFrame, tracks: pd.DataFrame, triggered_ids,
                         threshold_kt: float, poly: BaseGeometry, start: int, end: int,
-                        near_kt: float = config.NEAR_MISS_KT) -> pd.DataFrame:
-    """`in_box` and `widened` are geometry.crossings() for the box and for widen(box); `tracks` the fixes (only
-    the candidate storms are used); `triggered_ids` the storms that paid. `threshold_kt` is the lowest tier."""
+                        near_kt: float = config.NEAR_MISS_KT, tropical_only: bool = True) -> pd.DataFrame:
+    """`in_box` and `widened` are geometry.crossings() for the box and for widen(box), with the same
+    `tropical_only`; `tracks` the fixes (only the candidate storms are used); `triggered_ids` the storms that paid.
+    `threshold_kt` is the lowest tier. Closest approach is measured on the eligible track only."""
     done = set(triggered_ids)
     rows = []
     for r in widened[widened.year.between(start, end)].itertuples():
@@ -105,8 +123,7 @@ def cyclone_near_misses(in_box: pd.DataFrame, widened: pd.DataFrame, tracks: pd.
             continue
         if distance_km(poly, r.max_wind_lon, r.max_wind_lat) <= 0:
             continue  # strongest point is in the box but didn't pay: only possible with other filters
-        fx = tracks[tracks.storm_id == r.storm_id].sort_values("datetime")
-        d, lon, lat = closest_approach(poly, fx.lon, fx.lat)
+        d, lon, lat = closest_approach(poly, eligible_track(tracks[tracks.storm_id == r.storm_id], tropical_only))
         done.add(r.storm_id)
         where = f"passed {d:.0f} km from the box" if d > 0 else "entered the box weaker"
         rows.append(dict(event_id=r.storm_id, name=r.name.title(), date=r.max_wind_time, year=r.year, kind=OUTSIDE,
