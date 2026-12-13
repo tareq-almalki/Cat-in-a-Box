@@ -74,6 +74,21 @@ def test_weak_in_box_but_strong_just_outside_counts_as_outside():
     assert nm.distance_km[0] == 0 and "entered the box weaker" in nm.detail[0]
 
 
+def test_closest_approach_ignores_extratropical_part():
+    # Tropical Cat 4 runs north 0.4° east of the box, then turns extratropical and drifts to 0.05° from it.
+    # The tropical half of the turning leg ends at its midpoint (10.225, 5), about 25 km from the box.
+    t = track([(10.4, -5, 120), (10.4, 2, 120), (10.05, 8, 120, "EX"), (10.05, 15, 100, "EX")], "AL070000")
+    nm = cyclones([t])
+    assert list(nm.kind) == [OUTSIDE]
+    assert nm.distance_km[0] == pytest.approx(0.225 * 111.195 * 0.99619, rel=0.01)
+    assert (nm.lon[0], nm.lat[0]) == pytest.approx((10.225, 5))
+    t_all = pd.concat([t], ignore_index=True)
+    off = cyclone_near_misses(crossings(t_all, SQUARE, tropical_only=False),
+                              crossings(t_all, widen(SQUARE, config.NEAR_MISS_KM), tropical_only=False), t_all, (),
+                              CAT3, SQUARE, 1990, 2010, tropical_only=False)
+    assert off.distance_km[0] == pytest.approx(0.05 * 111.195 * 0.99619, rel=0.01)  # filter off: whole track
+
+
 def quake(id_, lon, lat, mag, depth=20.0, year=2000):
     return dict(id=id_, time=pd.Timestamp(f"{year}-06-01", tz="UTC"), lon=lon, lat=lat, depth_km=depth, mag=mag,
                 mag_type="mww", place=id_, url="")

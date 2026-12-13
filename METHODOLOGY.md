@@ -191,7 +191,7 @@ for teaching and never change any statistic. Each event gets at most one label, 
 
 | Label | Cyclones | Earthquakes |
 |---|---|---|
-| Outside the box | The eligible track reached the lowest trigger threshold within 50 km of the box but not inside it. The distance shown is the track's closest approach to the box (0 if it entered the box weaker). | Epicentre within 50 km outside the box, magnitude at or above the lowest threshold, depth within the limit. |
+| Outside the box | The eligible track reached the lowest trigger threshold within 50 km of the box but not inside it. The distance shown is the eligible track's closest approach to the box (0 if it entered the box weaker); with the tropical-phase filter on, extratropical parts don't count. | Epicentre within 50 km outside the box, magnitude at or above the lowest threshold, depth within the limit. |
 | Too deep | — | Epicentre in the box and strong enough, but deeper than the limit (or depth unknown). |
 | Just below | Crossed the box with an in-box wind up to 10 kt below the lowest threshold. | In the box, within the depth limit, up to 0.3 below the lowest threshold. |
 
