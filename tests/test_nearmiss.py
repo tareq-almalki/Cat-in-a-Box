@@ -65,9 +65,11 @@ def test_triggered_storm_is_excluded():
 
 
 def test_weak_in_box_but_strong_just_outside_counts_as_outside():
-    # Crosses the box at 90 kt, then strengthens to 120 kt 30 km east of it.
-    t = track([(5, -5, 90), (5, 5, 90), (10.27, 5, 120), (15, 15, 60)], "AL060000")
-    nm = cyclones([t])
+    # Crosses the box at 90 kt up to its east edge, then strengthens to 120 kt 30 km east of it.
+    t = track([(5, -5, 90), (5, 5, 90), (10, 5, 90), (10.27, 5, 120), (15, 15, 60)], "AL060000")
+    in_box = crossings(t, SQUARE)
+    assert in_box.max_wind_in_box.max() < CAT3  # it doesn't pay
+    nm = cyclones([t], triggered=set(in_box.storm_id[in_box.max_wind_in_box >= CAT3]))
     assert list(nm.kind) == [OUTSIDE]
     assert nm.distance_km[0] == 0 and "entered the box weaker" in nm.detail[0]
 
