@@ -43,7 +43,8 @@ def sample(fixes: pd.DataFrame, poly: BaseGeometry, tropical_only: bool = True,
     wind = np.interp(t, t_fix, f["wind_kt"].to_numpy(float))  # NaN where an end is unknown, as in geometry.py
     nearer = np.clip(np.searchsorted(t_fix, t), 1, len(t_fix) - 1) if len(t_fix) > 1 else np.zeros(len(t), int)
     if len(t_fix) > 1:
-        nearer = np.where(np.abs(t - t_fix[nearer - 1]) <= np.abs(t_fix[nearer] - t), nearer - 1, nearer)
+        # [0, 0.5) of a leg takes the earlier fix's status, [0.5, 1] the later one's, as in geometry.py
+        nearer = np.where(np.abs(t - t_fix[nearer - 1]) < np.abs(t_fix[nearer] - t), nearer - 1, nearer)
     status = f["status"].astype(str).to_numpy()[nearer]
     area = wrapped(poly)
     shapely.prepare(area)
