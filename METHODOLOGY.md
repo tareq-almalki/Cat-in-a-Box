@@ -202,6 +202,27 @@ from the box too. The tropical-phase
 filter applies to the widened box as it does to the box. The 50 km, 10 kt and 0.3 margins are set in
 `src/config.py`.
 
+### 6.2 Storm replay
+
+Code: `src/replay.py`. The replay button on a storm in the event table steps through its track against the box.
+It is for teaching and never changes a payout, which always comes from the exact clipping in §3.
+
+- The track is sampled every 10 minutes, plus at every fix, with the same linear interpolation in time as §3.
+  Moments such as "entered the box" or "reached the trigger" are therefore accurate to about 10 minutes and
+  can read up to a knot or two off the exact crossing. The slider and chart show the hourly samples.
+- Each sample takes the status of the nearer fix in time; at the exact midpoint of a leg it takes the later
+  fix's, as in §3. With the tropical-phase filter on, only eligible samples count as in the box.
+
+### 6.3 Guess first
+
+Code: `src/predict.py`. The learner guesses how often the trigger is hit, then sees the record. A guess is
+judged against the 95% interval of λ̂ (§5), not the point estimate, because any rate inside the interval is
+consistent with the record. The point guesses (1 in 2, 5, 10, 20, 50 and 100 years) are single rates. The two
+end choices are open-ended: "every year or more" stands for any rate of at least one a year, and "rarer than
+1 in 100" for any rate below 1 in 100 years. A guess is *inside* when its rate or range overlaps the interval,
+*too often* when it lies wholly above it and *too rare* when wholly below. Rates of one a year or more are
+written "about N per year" rather than as a return period.
+
 ## 7. Validation
 
 Not done yet. The plan is to rebuild one public parametric deal's box and trigger and compare its modelled
@@ -209,6 +230,9 @@ expected loss with the historical figure.
 
 ## 8. Changelog
 
+- 2026-12-13: Storm replay (§6.2) and Guess first (§6.3) documented; Guess first's end choices are now
+  open-ended ranges. Near-miss distances use the eligible track only (§6.1). Rates of one a year or more read
+  "about N per year". No change to triggers or statistics.
 - 2026-12-09: Near misses (§6.1), shown for teaching; Live tab "Why" column (§4.1). No change to triggers
   or statistics.
 - 2026-12-04: Text tightened; no change to any rule. Data sources table fixed; sensitivity years listed for
