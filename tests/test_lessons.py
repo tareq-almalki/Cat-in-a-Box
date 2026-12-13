@@ -15,6 +15,8 @@ OPTIONS = {
     "min_cat": {1, 2, 3, 4, 5},
     "tropical_only": {True, False},
     "show_below": {True, False},
+    "show_near": {True, False},
+    "guess_first": {True, False},
 }
 RANGES = {"start_Hurricane": (1851, 2024), "start_Earthquake": (1900, 2024), "min_mag": (5.0, 9.5),
           "max_depth": (10, 700)}

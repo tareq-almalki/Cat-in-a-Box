@@ -11,11 +11,12 @@ from dataclasses import dataclass, field
 HURRICANE_BASE = {
     "peril": "Hurricane", "hu_data": "Atlantic (HURDAT2)", "box_Hurricane": "Miami-Dade / South Florida",
     "mode_Hurricane": "Simple (100%)", "min_cat": 3, "start_Hurricane": 1900, "tropical_only": True,
-    "show_below": True,
+    "show_below": True, "show_near": True, "guess_first": False,
 }
 EARTHQUAKE_BASE = {
     "peril": "Earthquake", "box_Earthquake": "Tokyo region", "mode_Earthquake": "Simple (100%)", "min_mag": 7.0,
-    "max_depth": 100, "start_Earthquake": 1900, "show_below": True,
+    "max_depth": 100, "start_Earthquake": 1900, "show_below": True, "show_near": True,
+    "guess_first": False,
 }
 
 
@@ -85,10 +86,11 @@ LESSONS: list[Lesson] = [
         "**return period** (1 / λ̂) is an average gap, not a timetable. Under the Poisson model, the chance of "
         "at least one trigger in a given year is $1 - e^{-\\hat\\lambda}$.\n\n"
         "Click **Show the math** under any number in the Explorer to see the formula with that box's numbers.",
-        "Note the annual rate for Category 3, then move the category slider to 5. How much rarer is the trigger?",
+        "**Guess first** is on: pick how often you think Miami is hit by a Category 3 or stronger, then press "
+        "Reveal. Then move the category slider to 5 and guess again. How much rarer is the trigger?",
         "A trigger has λ̂ = 0.05. Roughly how often does it pay, and what is the chance it pays next year?",
         "About once every 20 years. The chance of at least one trigger next year is 1 − e^(−0.05), about 4.9%.",
-        _hu(),
+        _hu(guess_first=True),
     ),
     Lesson(
         "uncertainty", "How sure: confidence intervals and the start year", "error",
@@ -133,8 +135,9 @@ LESSONS: list[Lesson] = [
         "- A storm can **pay** with little damage, for example by clipping an empty corner of the box.\n\n"
         "A bigger box catches more damaging storms but also more harmless ones. A higher threshold avoids small "
         "payouts but risks missing a damaging storm that fell just short.",
-        "The grey tracks crossed the box without triggering. Hover over them: some fell just one category short. "
-        "Then draw your own box around Miami with the ▭ tool and see which storms you gain or lose.",
+        "The orange markers and dashed tracks are near misses: storms that were strong enough just outside the "
+        "box, or crossed it just below the threshold. Scroll to the **Near misses** table. Then draw your own box "
+        "around Miami with the ▭ tool and see which storms you gain or lose.",
         "A Category 2 hurricane stalls over the city and causes severe flooding. A Category 3 box contract "
         "doesn't pay. Is this a flaw in the contract?",
         "It is basis risk, the trade-off the buyer accepted for fast, certain payment. A contract can reduce it "

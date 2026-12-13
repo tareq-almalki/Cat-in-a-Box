@@ -19,15 +19,20 @@ from folium.plugins import Draw
 from streamlit_folium import st_folium
 
 from src import config, explain
+from src.challenges import CHALLENGES, CHALLENGES_BY_KEY, View
 from src import quakes as qk
 from src.geometry import (
     box_size_problem, crossings, polygon_from_geojson, polygon_from_param, polygon_to_param, quake_crossings,
 )
+from src.glossary import GLOSSARY
 from src.lessons import LESSONS, LESSONS_BY_KEY
+from src.nearmiss import OUTSIDE, cyclone_near_misses, quake_near_misses, widen
 from src.live import (
     STATUS_BELOW, STATUS_ORDER, STATUS_OUTSIDE, STATUS_TRIGGERS, SavedBox, check_live, default_saved_boxes,
 )
+from src.predict import GUESSES, INSIDE, feedback
 from src.presets import presets_for
+from src.replay import describe, moments, sample
 from src.stats import annual_payouts, sensitivity, summarize
 from src.triggers import Ladder, apply_quake_trigger, apply_trigger, category_ladder
 
@@ -40,6 +45,7 @@ TRACK_DATA = {"Atlantic (HURDAT2)": "hurdat", "Global (IBTrACS)": "ibtracs"}
 CAT_COLORS = {1: "#84b9f3", 2: "#519ced", 3: "#257de0", 4: "#1b64be", 5: "#0e3d7e"}
 QUAKE_COLOR = "#1b64be"
 BELOW_COLOR = "#a8a8a8"
+NEAR_COLOR = "#d97706"  # amber: near misses, distinct from the blue ramp
 BOX_COLOR = "#191919"
 TEXT_SECONDARY = "#666666"
 # Status colours mark live state only, and always appear next to a text label.
@@ -101,8 +107,22 @@ def cached_crossings(poly_wkt: str, tropical_only: bool, dataset: str) -> pd.Dat
 
 
 @st.cache_data(show_spinner="Finding earthquakes in the box…", max_entries=64)
-def cached_quake_hits(poly_wkt: str, max_depth_km: float) -> pd.DataFrame:
+def cached_quake_hits(poly_wkt: str, max_depth_km: float | None) -> pd.DataFrame:
     return quake_crossings(load_quakes(), shapely.from_wkt(poly_wkt), max_depth_km=max_depth_km)
+
+
+@st.cache_data(show_spinner="Looking for near misses…", max_entries=64)
+def cached_near_misses(poly_wkt: str, dataset: str, tropical_only: bool, max_depth_km: float | None,
+                       threshold: float, triggered: tuple[str, ...], start: int, end: int) -> pd.DataFrame:
+    poly = shapely.from_wkt(poly_wkt)
+    wide = widen(poly, config.NEAR_MISS_KM).wkt
+    if dataset == "quakes":
+        return quake_near_misses(cached_quake_hits(wide, max_depth_km), cached_quake_hits(poly_wkt, None),
+                                 triggered, threshold, max_depth_km, poly, start, end)
+    tracks, _ = load_tracks(dataset)
+    return cyclone_near_misses(cached_crossings(poly_wkt, tropical_only, dataset),
+                               cached_crossings(wide, tropical_only, dataset), tracks, triggered, threshold, poly,
+                               start, end)
 
 
 @st.cache_data(max_entries=4)
@@ -174,6 +194,9 @@ ss.setdefault("drawn_wkt", None)
 ss.setdefault("saved_boxes", default_saved_boxes())
 ss.setdefault("lesson", None)          # key of the lesson that last opened the Explorer
 ss.setdefault("lessons_opened", set())
+ss.setdefault("challenge", None)       # key of the active design challenge
+ss.setdefault("challenges_done", set())
+ss.setdefault("guesses", {})           # view signature → the guess made before revealing it
 if pending := ss.pop("switch_to_custom", None):
     ss[pending] = CUSTOM  # a box selectbox key; must be set before that widget is created
 if ss.drawn_wkt is None and (shared := st.query_params.get("poly")):
@@ -295,6 +318,11 @@ with st.sidebar:
         help="Ignore the parts of a track where it is extratropical or a remnant low (EX, LO, WV, DB).")
     show_below = st.toggle("Show events in the box that didn't trigger", value=True, key="show_below",
                            bind="query-params")
+    guess_first = st.toggle("Guess first", value=False, key="guess_first", bind="query-params",
+                            help="Hide the results until you guess how often this trigger is hit.")
+    show_near = st.toggle("Show near misses", value=True, key="show_near", bind="query-params",
+                          help=f"Events that came close: strong enough within {config.NEAR_MISS_KM} km of the box, "
+                               "just below the threshold, or (earthquakes) too deep. They show basis risk.")
 
 
 # --- Explorer pieces ------------------------------------------------------------------------------
@@ -369,6 +397,35 @@ def quake_layers(considered: pd.DataFrame, ev: pd.DataFrame) -> tuple[folium.Fea
     return below, trig
 
 
+def near_miss_layer(near: pd.DataFrame) -> folium.FeatureGroup:
+    group = folium.FeatureGroup(name="Near misses")
+    outside = tuple(sorted(near.loc[near.kind == OUTSIDE, "event_id"])) if is_hu else ()
+    lines = track_lines(ds.key, outside) if outside else {}
+    for r in near.itertuples():
+        tip = folium.Tooltip(f"<b>Near miss: {escape(str(r.name))} {r.year}</b><br>{escape(r.detail)}")
+        if r.event_id in lines:
+            folium.PolyLine(lines[r.event_id], color=NEAR_COLOR, weight=2, opacity=0.8, dash_array="5 5",
+                            tooltip=tip).add_to(group)
+        folium.CircleMarker(ll(r.lon, r.lat), radius=6, color="#ffffff", weight=2, fill=True, fill_color=NEAR_COLOR,
+                            fill_opacity=1, tooltip=tip).add_to(group)
+    return group
+
+
+def near_miss_section(near: pd.DataFrame) -> None:
+    st.markdown("#### Near misses: basis risk")
+    st.caption("Events that came close to paying but didn't. A parametric contract pays on the measurement, not on "
+               "the damage, so a storm just outside the box or just below the threshold can still do great harm "
+               "and pay nothing. That gap is **basis risk**. Moving the box or the threshold trades one near miss "
+               "for another.")
+    if near.empty:
+        st.caption("None in this window.")
+        return
+    st.dataframe(pd.DataFrame({
+        "Event": near["name"].astype(str), "Date (UTC)": near["date"].dt.strftime("%Y-%m-%d"),
+        "Why it didn't pay": near["kind"].str.capitalize(), "Detail": near["detail"],
+    }), hide_index=True, width="stretch")
+
+
 def event_table(ev: pd.DataFrame) -> None:
     common = {"Date (UTC)": ev["date"].dt.strftime("%Y-%m-%d %H:%M"), "Payout": ev["payout"] * 100}
     pct_col = st.column_config.NumberColumn(format="%d%%")
@@ -384,8 +441,12 @@ def event_table(ev: pd.DataFrame) -> None:
             table["NHC report"] = pd.Series([report_url(i, n, y) for i, n, y in
                                              zip(ev.event_id, ev.name, ev.year, strict=True)],
                                             index=ev.index, dtype="string")
+        table.insert(0, "Replay", ":material/play_circle: Replay")
         columns = {"Wind in box (kt)": whole, "mph": whole, "Lifetime peak (kt)": whole, "Payout": pct_col,
-                   "NHC report": st.column_config.LinkColumn(display_text="report")}
+                   "NHC report": st.column_config.LinkColumn(display_text="report"),
+                   "Replay": st.column_config.ButtonColumn("Replay", key="replay_click", type="tertiary",
+                                                           help="Step through this storm's track and see when "
+                                                                "the trigger was reached.")}
     else:
         table = pd.DataFrame({
             "Place": ev["name"], "Date (UTC)": common["Date (UTC)"], "Magnitude": ev["intensity"],
@@ -394,8 +455,71 @@ def event_table(ev: pd.DataFrame) -> None:
         })
         columns = {"Magnitude": st.column_config.NumberColumn(format="M%.1f"), "Depth (km)": whole,
                    "Payout": pct_col, "USGS": st.column_config.LinkColumn(display_text="event page")}
-    st.dataframe(table.sort_values("Date (UTC)", ascending=False), hide_index=True, width="stretch",
-                 column_config=columns)
+    table = table.sort_values("Date (UTC)", ascending=False).reset_index(drop=True)  # click.row = position here
+    st.dataframe(table, hide_index=True, width="stretch", column_config=columns,
+                 alt="Events that met the trigger in this window")
+    if is_hu and (click := ss.get("replay_click")) is not None:
+        row = ev.set_index("event_id").loc[table["ID"].iloc[click.row]]
+        replay_dialog(table["ID"].iloc[click.row], row["name"].title(), int(row["year"]), float(row["payout"]))
+
+
+@st.dialog("Storm replay", width="large", icon=":material/play_circle:")
+def replay_dialog(storm_id: str, name: str, year: int, payout: float) -> None:
+    poly = current_poly()
+    tracks, _ = load_tracks(ds.key)
+    s = sample(tracks[tracks.storm_id == storm_id], poly, tropical_only=tropical_only)
+    threshold = min(ladder.thresholds)
+    ms = moments(s, threshold)
+    st.markdown(f"### {name} {year}")
+    st.caption(f"The track is shown every 10 minutes, interpolated between the 6-hourly fixes. This contract pays "
+               f"{payout:.0%} for this storm, from the strongest wind inside the box.")
+    st.markdown("\n".join(f"- **{m.time:%d %b %H:%M} UTC** · {m.label}: {describe(m.wind_kt)}" for m in ms))
+
+    hourly = s[s.time.dt.minute == 0].copy()
+    hours = hourly["time"].dt.strftime("%d %b %H:%M").tolist()
+    entered = next((m.time for m in ms if m.label == "Entered the box"), None)
+    first = 0 if entered is None else int((hourly["time"] < entered - pd.Timedelta(hours=6)).sum())
+    when = st.select_slider("Step through the storm", options=hours, value=hours[min(first, len(hours) - 1)],
+                            key="replay_step", help="Starts 6 hours before the storm reaches the box.")
+    now = hourly.iloc[hours.index(when)]
+    reached = next((m for m in ms if m.label.startswith("Reached")), None)
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Wind", f"{now.wind_kt:.0f} kt" if pd.notna(now.wind_kt) else "unknown",
+              help=describe(now.wind_kt))
+    c2.metric("Centre in the box", "yes" if now.in_box and now.eligible else "no")
+    c3.metric("Trigger", "reached" if reached and now.time >= reached.time else "not yet")
+
+    chart = pd.DataFrame({"time": hourly["time"].dt.strftime("%Y-%m-%dT%H:%M:%SZ"), "wind": hourly["wind_kt"]})
+    inside = hourly.in_box & hourly.eligible
+    spans = []  # [start, end] of each stretch in the box
+    for _, g in hourly[inside].groupby((~inside).cumsum()[inside]):
+        spans.append([{"xAxis": g.time.iloc[0].strftime("%Y-%m-%dT%H:%M:%SZ")},
+                      {"xAxis": g.time.iloc[-1].strftime("%Y-%m-%dT%H:%M:%SZ")}])
+    st.echarts_chart(
+        {
+            "dataset": {"source": chart},
+            "tooltip": {"trigger": "axis", "valueFormatter": "%.0f kt"},
+            "grid": {"left": 48, "right": 72, "top": 16, "bottom": 32},
+            "xAxis": {"type": "time"},
+            "yAxis": {"name": "kt"},
+            "series": [{
+                "type": "line", "name": "Wind", "showSymbol": False, "encode": {"x": "time", "y": "wind"},
+                "itemStyle": {"color": CAT_COLORS[4]},
+                "markArea": {"itemStyle": {"color": "rgba(37,125,224,0.12)"}, "data": spans},
+                "markLine": {"symbol": "none", "lineStyle": {"color": BOX_COLOR, "type": "dashed"}, "data": [
+                    *({"yAxis": th, "name": f"{th:g} kt", "label": {"formatter": f"{th:g} kt"}}
+                      for th in ladder.thresholds),
+                    {"xAxis": now.time.strftime("%Y-%m-%dT%H:%M:%SZ"), "label": {"show": False},
+                     "lineStyle": {"color": NEAR_COLOR, "type": "solid"}},
+                ]},
+            }],
+        },
+        height=260, key="replay_chart",
+        alt=f"Wind speed of {name} {year} over time; shaded where its centre was in the box",
+    )
+    st.caption("Shaded: the centre was in the box. Dashed lines: trigger thresholds. Orange: the moment on the "
+               "slider. A parametric contract pays from published track data like this, usually within days or "
+               "weeks; an indemnity claim waits for losses to be adjusted.")
 
 
 def payout_timeline(ev_all: pd.DataFrame) -> None:
@@ -468,8 +592,70 @@ def lesson_banner() -> None:
         st.markdown(f"**Try it.** {lesson.try_it}")
 
 
+def view_signature(poly) -> str:
+    """Everything that changes the answer: a new box or trigger asks for a new guess."""
+    return repr((ds.key, poly.wkt, ladder.tiers, start_year, max_depth, tropical_only))
+
+
+def make_guess(sig: str) -> None:
+    ss.guesses = {**ss.guesses, sig: ss.guess_choice}
+
+
+def guess_panel(sig: str) -> None:
+    with st.container(border=True):
+        st.markdown(":material/psychology_alt: **Guess first.** Look at the box and the trigger in the sidebar. "
+                    "How often do you think this trigger is hit?")
+        with st.container(horizontal=True, vertical_alignment="bottom"):
+            st.select_slider("Your guess", options=list(GUESSES), value="1 in 10 years", key="guess_choice",
+                             width="stretch")
+            st.button("Reveal", icon=":material/visibility:", type="primary", on_click=make_guess, args=(sig,))
+
+
+def guess_result(sig: str, s: dict) -> None:
+    if (guess := ss.guesses.get(sig)) is None:
+        return
+    verdict, text = feedback(guess, s)
+    (st.success if verdict == INSIDE else st.warning)(
+        text, title="Inside the range" if verdict == INSIDE else f"Your guess was {verdict}",
+        icon=":material/check_circle:" if verdict == INSIDE else ":material/info:")
+
+
+def current_poly():
+    """The box being analysed (the dialog reruns on its own, outside render_explorer)."""
+    if choice == CUSTOM:
+        return shapely.from_wkt(ss.drawn_wkt) if ss.drawn_wkt else None
+    return presets[choice].polygon
+
+
+def challenge_banner(slot, view: View) -> None:
+    """The active challenge's checklist, checked against what the Explorer shows now."""
+    if (ch := CHALLENGES_BY_KEY.get(ss.challenge)) is None:
+        return
+    results = ch.check(view)
+    done = all(ok for _, ok in results)
+    if done and ch.key not in ss.challenges_done:
+        ss.challenges_done = ss.challenges_done | {ch.key}
+        st.toast(f"Challenge met: {ch.title}", icon=":material/emoji_events:")
+    with slot.container(border=True):
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.markdown(f":material/flag: **Challenge: {ch.title}**", width="stretch")
+            st.button("All challenges", icon=":material/arrow_back:", on_click=go_to_tab, args=("Learn",),
+                      key="challenge_back")
+            st.button("Close", icon=":material/close:", on_click=end_challenge, key="challenge_close",
+                      type="tertiary")
+        st.markdown(ch.brief)
+        icons = {True: ":green[:material/check_circle:]", False: ":gray[:material/radio_button_unchecked:]"}
+        st.markdown("\n".join(f"- {icons[ok]} {text}" for text, ok in results))
+        if done:
+            st.success("Every condition is met. Try another challenge, or see how far you can push this one.",
+                       title="Challenge met", icon=":material/emoji_events:")
+        elif ch.hint:
+            st.caption(f"Hint: {ch.hint}")
+
+
 def render_explorer() -> None:
     lesson_banner()
+    challenge_slot = st.empty()
     if {"hurdat": hurdat, "ibtracs": ibtracs, "quakes": catalog}[ds.key] is None:
         st.error(f"This dataset hasn't been built. Run `python scripts/build_data.py --only {ds.key}`.",
                  title="No data")
@@ -502,6 +688,7 @@ def render_explorer() -> None:
 
     center, zoom = ds.view
     layers: list[folium.FeatureGroup] = []
+    hidden = False
     if poly is not None:
         center, zoom = view_for(poly)
         if is_hu:
@@ -517,9 +704,24 @@ def render_explorer() -> None:
             considered = hits[hits.time.dt.year.between(start_year, ds.end)]
             noun = f"M{config.QUAKE_MIN_MAG:g}+ quakes in the box"
         ev = ev_all[ev_all.year.between(start_year, ds.end)]
-        metric_row(summarize(ev_all, start_year, ds.end), len(considered), noun)
-        below, trig = (cyclone_layers if is_hu else quake_layers)(considered, ev)
-        layers = [below, add_box(poly, folium.FeatureGroup(name="Box")), trig]
+        s = summarize(ev_all, start_year, ds.end)
+        sig = view_signature(poly)
+        hidden = guess_first and sig not in ss.guesses
+        if hidden:
+            guess_panel(sig)
+            layers = [add_box(poly, folium.FeatureGroup(name="Box"))]  # the tracks would give the answer away
+        else:
+            if guess_first:
+                guess_result(sig, s)
+            metric_row(s, len(considered), noun)
+            below, trig = (cyclone_layers if is_hu else quake_layers)(considered, ev)
+            layers = [below, add_box(poly, folium.FeatureGroup(name="Box")), trig]
+            near = cached_near_misses(poly.wkt, ds.key, tropical_only, None if is_hu else float(max_depth),
+                                      min(ladder.thresholds), tuple(sorted(ev_all.event_id)), start_year, ds.end)
+            if show_near:
+                layers.insert(2, near_miss_layer(near))
+            challenge_banner(challenge_slot, View(peril, box_name, poly, ladder.tiers, start_year,
+                                                  None if is_hu else float(max_depth), s, len(near)))
 
     m = folium.Map(location=(24, -75), zoom_start=4, tiles=TILES, control_scale=True)
     Draw(export=False, edit_options={"edit": False},
@@ -527,13 +729,14 @@ def render_explorer() -> None:
                        "polygon": True, "rectangle": True}).add_to(m)
     out = st_folium(m, key="map", height=560, use_container_width=True, center=center, zoom=zoom,
                     feature_group_to_add=layers, returned_objects=["all_drawings"])
+    near_item = [(NEAR_COLOR, "dot", "near miss")] if show_near else []
     if is_hu:
         legend([*((c, "line", f"Cat {k}") for k, c in CAT_COLORS.items()),
-                (BELOW_COLOR, "line", "crossed, below trigger"),
+                (BELOW_COLOR, "line", "crossed, below trigger"), *near_item,
                 (BOX_COLOR, "dot", "strongest point in the box · colour = category of the wind <i>inside</i> the box")])
     else:
         legend([(QUAKE_COLOR, "dot", "triggered (size = magnitude)"),
-                (BELOW_COLOR, "dot", "in box, below trigger or too deep")])
+                (BELOW_COLOR, "dot", "in box, below trigger or too deep"), *near_item])
 
     # A new drawing switches the box to "Custom" and reruns.
     if drawings := (out or {}).get("all_drawings"):
@@ -545,13 +748,15 @@ def render_explorer() -> None:
             ss.switch_to_custom = ds.box_key
             st.rerun()
 
-    if poly is None:
+    if poly is None or hidden:
         return
     st.markdown(f"#### Triggering events, {start_year}–{ds.end}")
     if len(ev):
         event_table(ev)
     else:
         st.caption("No event met the trigger in this window.")
+    if show_near:
+        near_miss_section(near)
     st.markdown("#### Payout by year")
     payout_timeline(ev_all)
     st.markdown("#### Sensitivity to start year")
@@ -593,7 +798,7 @@ def render_live() -> None:
     ranked = checked.assign(_o=checked.status.map(STATUS_ORDER))
     for r in ranked.sort_values(["_o", "mag"], ascending=[False, True]).itertuples():  # triggers drawn last, on top
         tip = (f"<b>M{r.mag:.1f}</b> {escape(r.place)}<br>{r.time:%Y-%m-%d %H:%M} UTC · depth {r.depth_km:.0f} km"
-               f"<br><b>{r.status}</b>" + (f": {escape(r.boxes)}" if r.boxes else ""))
+               f"<br><b>{r.status}</b>: {escape(r.why)}")
         folium.CircleMarker(ll(r.lon, r.lat), radius=quake_radius(r.mag), color="#ffffff", weight=1, fill=True,
                             fill_color=STATUS_COLORS[r.status], fill_opacity=0.5 if r.status == STATUS_OUTSIDE else 0.9,
                             tooltip=folium.Tooltip(tip)).add_to(events)
@@ -605,7 +810,7 @@ def render_live() -> None:
     st.markdown("#### Events")
     show = ranked.sort_values(["_o", "time"], ascending=[True, False])
     st.dataframe(pd.DataFrame({
-        "Status": show["status"], "Saved boxes": show["boxes"], "Payout": show["payout"] * 100,
+        "Status": show["status"], "Why": show["why"], "Saved boxes": show["boxes"], "Payout": show["payout"] * 100,
         "Magnitude": show["mag"], "Place": show["place"], "Time (UTC)": show["time"].dt.strftime("%Y-%m-%d %H:%M"),
         "Depth (km)": show["depth_km"].round(0), "USGS": show["url"],
     }), hide_index=True, width="stretch", column_config={
@@ -649,12 +854,23 @@ def end_lesson() -> None:
     ss.lesson = None
 
 
+def end_challenge() -> None:
+    ss.challenge = None
+
+
+def open_challenge(key: str) -> None:
+    for widget_key, value in CHALLENGES_BY_KEY[key].settings.items():
+        ss[widget_key] = value
+    ss.challenge, ss.lesson = key, None
+    ss.tab = "Trigger Explorer"
+
+
 def open_lesson(key: str) -> None:
     """Button callback: set the Explorer's widgets to the lesson's settings, then switch to the Explorer.
     Callbacks run before any widget is created, so their keys can still be assigned."""
     for widget_key, value in LESSONS_BY_KEY[key].settings.items():
         ss[widget_key] = value
-    ss.lesson = key
+    ss.lesson, ss.challenge = key, None
     ss.lessons_opened = ss.lessons_opened | {key}
     ss.tab = "Trigger Explorer"
 
@@ -679,6 +895,31 @@ def render_learn() -> None:
             st.markdown(f"**Check yourself.** {lesson.question}")
             with st.popover("Show answer", icon=":material/lightbulb:", key=f"answer_{lesson.key}"):
                 st.markdown(lesson.answer)
+
+    st.markdown("### Design challenges")
+    done = len(ss.challenges_done & CHALLENGES_BY_KEY.keys())
+    st.markdown(f"Put the lessons to work: each challenge sets a goal for a real contract, and the Explorer checks "
+                f"your design as you change it. **{done} of {len(CHALLENGES)} met.**")
+    for ch in CHALLENGES:
+        with st.container(border=True):
+            mark = " :green[:material/emoji_events:]" if ch.key in ss.challenges_done else ""
+            st.markdown(f"**{ch.title}**{mark}")
+            st.markdown(ch.brief)
+            with st.container(horizontal=True):
+                st.button("Start challenge", icon=":material/flag:", key=f"start_{ch.key}", on_click=open_challenge,
+                          args=(ch.key,))
+                with st.popover("Show a solution", icon=":material/key:", key=f"solution_{ch.key}"):
+                    st.markdown(ch.solution)
+
+    st.markdown("### Glossary")
+    query = st.text_input("Search the glossary", key="glossary_query", placeholder="e.g. basis risk",
+                          live=True).strip().lower()
+    terms = {k: v for k, v in GLOSSARY.items() if query in k.lower() or query in v.lower()}
+    if terms:
+        st.table(pd.DataFrame({"Term": list(terms), "Meaning": list(terms.values())}).set_index("Term"),
+                 alt="Glossary of terms used in the app")
+    else:
+        st.caption("No term matches that search.")
 
 
 # --- Tabs: only the open tab runs (the Live tab makes a network call) ------------------------------

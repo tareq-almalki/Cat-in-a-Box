@@ -11,6 +11,7 @@ from streamlit.testing.v1 import AppTest
 
 from src import config
 from src import quakes as qk
+from src.glossary import GLOSSARY
 from src.lessons import LESSONS
 
 pytestmark = [
@@ -46,7 +47,7 @@ def test_default_miami_cat3():
     assert at.selectbox(key="box_Hurricane").value == "Miami-Dade / South Florida"
     assert metric(at, "Triggering events") == "13"
     assert metric(at, "Expected loss") == "9.5%"
-    assert len(at.dataframe) == 2  # events + sensitivity
+    assert len(at.dataframe) == 3  # events + near misses + sensitivity
 
 
 def test_change_category_and_start_year():
@@ -249,3 +250,57 @@ def test_lesson_changes_start_year():
     at = run(lambda a: a.session_state.__setitem__("tab", "Learn"),
              lambda a: a.button(key="open_uncertainty").click())
     assert at.slider(key="start_Hurricane").value == 1966
+
+
+def test_near_misses_table_and_toggle():
+    at = run()
+    near = at.dataframe[1].value
+    assert "Donna" in set(near["Event"])  # 1960: Cat 4 passed just outside the Miami box
+    assert set(near["Why it didn't pay"]) <= {"Outside the box", "Just below"}
+    off = run(lambda a: a.toggle(key="show_near").set_value(False))
+    assert len(off.dataframe) == 2
+
+
+def test_quake_near_misses_include_too_deep():
+    at = run(peril("Earthquake"), lambda a: a.slider(key="max_depth").set_value(10))
+    near = next(d.value for d in at.dataframe if "Why it didn't pay" in d.value.columns)
+    kinds = set(near["Why it didn't pay"])
+    assert "Too deep" in kinds
+
+
+def test_guess_first_hides_then_reveals():
+    at = run(lambda a: a.toggle(key="guess_first").set_value(True))
+    assert not any(m.label == "Triggering events" for m in at.metric)
+    assert len(at.dataframe) == 0
+    at.select_slider(key="guess_choice").set_value("1 in 10 years").run()
+    next(b for b in at.button if b.label == "Reveal").click().run()
+    assert not at.exception, at.exception
+    assert metric(at, "Triggering events") == "13"
+    assert any("Inside the range" in (s.proto.title or "") for s in at.success)
+    at.select_slider(key="min_cat").set_value(5).run()  # a new trigger asks for a new guess
+    assert not any(m.label == "Triggering events" for m in at.metric)
+
+
+def test_frequency_lesson_turns_on_guess_first():
+    at = run(lambda a: a.session_state.__setitem__("tab", "Learn"),
+             lambda a: a.button(key="open_frequency").click())
+    assert at.toggle(key="guess_first").value is True
+
+
+def test_challenge_checklist_updates():
+    at = run(lambda a: a.session_state.__setitem__("tab", "Learn"),
+             lambda a: a.button(key="start_pr_ten").click())
+    assert at.selectbox(key="box_Hurricane").value == "Puerto Rico"
+    assert any("Challenge: A 1-in-10-year cover" in m.value for m in at.markdown)
+    assert not any("Challenge met" in (s.proto.title or "") for s in at.success)
+    at.select_slider(key="min_cat").set_value(1).run()
+    assert any("Challenge met" in (s.proto.title or "") for s in at.success)
+    assert "pr_ten" in at.session_state["challenges_done"]
+
+
+def test_glossary_search():
+    at = run(lambda a: a.session_state.__setitem__("tab", "Learn"))
+    assert len(at.table[0].value) == len(GLOSSARY)
+    at.text_input(key="glossary_query").set_value("basis").run()
+    assert "Basis risk" in at.table[0].value.index
+    assert len(at.table[0].value) < len(GLOSSARY)

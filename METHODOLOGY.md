@@ -135,7 +135,8 @@ Code: `quake_crossings` in `src/geometry.py` and `apply_quake_trigger` in `src/t
 The Live Quakes tab checks USGS's real-time feed (M4.5+, past week, by default) against your saved
 earthquake boxes. Each event is marked *triggers* (in a box and meets its trigger, depth included),
 *in box, below trigger* (epicentre inside, but too small or too deep) or *outside saved boxes*. An event
-in several boxes lists them all and shows the largest payout. Real-time magnitudes and locations are
+in several boxes lists them all and shows the largest payout. A "Why" column says which tier was reached,
+what fell short (magnitude or depth), or how far the nearest saved box is (great-circle distance, §6.1). Real-time magnitudes and locations are
 preliminary and often change within hours.
 
 Saved boxes last until you close the tab. The four earthquake presets start out saved (M7.0+, depth
@@ -183,6 +184,24 @@ investor demand.
 - **Real deals differ.** Parametric bonds use a calculation agent, named reporting sources and timing
   rules, and often wind-field or modelled-loss indices. None of that is reproduced here.
 
+### 6.1 Near misses (basis risk)
+
+Code: `src/nearmiss.py`. The Explorer marks events that came close to paying, to show basis risk. They are
+for teaching and never change any statistic. Each event gets at most one label, checked in this order:
+
+| Label | Cyclones | Earthquakes |
+|---|---|---|
+| Outside the box | The eligible track reached the lowest trigger threshold within 50 km of the box but not inside it. The distance shown is the track's closest approach to the box (0 if it entered the box weaker). | Epicentre within 50 km outside the box, magnitude at or above the lowest threshold, depth within the limit. |
+| Too deep | — | Epicentre in the box and strong enough, but deeper than the limit (or depth unknown). |
+| Just below | Crossed the box with an in-box wind up to 10 kt below the lowest threshold. | In the box, within the depth limit, up to 0.3 below the lowest threshold. |
+
+"Within 50 km" uses the box grown by 50 km in a flat projection centred on the box (x = lon·cos φ₀,
+y = lat, 111.195 km per degree), which is accurate to a few percent at regional scale. Distances shown are
+great-circle (haversine, R = 6371 km) from the event to the box's nearest point, so they stay right far
+from the box too. The tropical-phase
+filter applies to the widened box as it does to the box. The 50 km, 10 kt and 0.3 margins are set in
+`src/config.py`.
+
 ## 7. Validation
 
 Not done yet. The plan is to rebuild one public parametric deal's box and trigger and compare its modelled
@@ -190,6 +209,8 @@ expected loss with the historical figure.
 
 ## 8. Changelog
 
+- 2026-12-09: Near misses (§6.1), shown for teaching; Live tab "Why" column (§4.1). No change to triggers
+  or statistics.
 - 2026-12-04: Text tightened; no change to any rule. Data sources table fixed; sensitivity years listed for
   every dataset.
 - 2026-12-04: Limits on drawn and shared boxes (§3.1); map text escaped.

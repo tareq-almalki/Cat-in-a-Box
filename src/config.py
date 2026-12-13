@@ -56,6 +56,11 @@ SENSITIVITY_START_YEARS = (1851, 1900, 1950, 1966, 1980)
 IBTRACS_SENSITIVITY_START_YEARS = (1950, 1966, 1980, 2000)
 QUAKE_SENSITIVITY_START_YEARS = (1900, 1950, 1964, 1973, 2000)
 
+# --- Near misses (basis risk), METHODOLOGY.md §6.1 ------------------------------------
+NEAR_MISS_KM = 50     # how far outside the box an event still counts as a near miss
+NEAR_MISS_KT = 10     # cyclones: in the box, at most this far below the lowest threshold
+NEAR_MISS_MAG = 0.3   # earthquakes: the same, in magnitude units
+
 # --- Limits on boxes and inputs from users and share links ---------------------------
 # A 400 deg² box takes up to ~10 s the first time in the busiest basin (West Pacific).
 # Bigger boxes would let a single link tie up a public server. Presets are much smaller.
