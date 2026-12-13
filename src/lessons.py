@@ -47,14 +47,15 @@ LESSONS: list[Lesson] = [
         "Insurance that pays when a measured event happens, not after the damage is assessed.",
         "Ordinary (indemnity) insurance pays for the loss you can prove: adjusters visit, claims are filed, and "
         "payment can take months. **Parametric** insurance agrees in advance on a measurable event and a payout. "
-        "If the event happens, it pays, usually within days.\n\n"
+        "If the event happens, it pays, usually within days or weeks: an independent calculation agent first "
+        "reports what was measured, and the payout follows from that.\n\n"
         "Governments, utilities and aid agencies use it when fast cash matters more than an exact match to the "
         "damage: to pay for emergency response, keep services running or repair roads. Investors take on the "
         "risk through **catastrophe bonds**: they lose some or all of their principal if the trigger is hit, and "
         "are paid a spread for taking the risk.",
         "Look at the map. Each coloured track is a hurricane that would have paid this contract. Hover over one "
         "to see its wind speed in the box.",
-        "Why can a parametric contract pay out within days when an indemnity policy often takes months?",
+        "Why can a parametric contract pay out within weeks when an indemnity policy often takes months?",
         "Nobody has to assess the damage. The trigger uses a published measurement (a storm's wind speed or an "
         "earthquake's magnitude), so once that is known, the payout is known.",
         _hu(),
@@ -166,7 +167,8 @@ LESSONS: list[Lesson] = [
         "their whole principal. They ask for more to cover:\n\n"
         "- **Model uncertainty**: the confidence interval you saw earlier.\n"
         "- **Tail risk**: losing everything in a single year.\n"
-        "- **Capital**: money tied up that could be earning elsewhere.\n\n"
+        "- **Capital at risk**: the money is committed to this one risk for years and can't back other risks. "
+        "It isn't idle: it is held as collateral and earns a money-market rate, and the spread comes on top.\n\n"
         "Catastrophe bond spreads have often been about 2–4 times the expected loss, which is the range shown in "
         "the Explorer. It is for teaching, not a price.",
         "Compare the illustrative spread for Miami at Category 3 and Category 5. Then try a preset in another "

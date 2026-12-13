@@ -120,7 +120,7 @@ def spread(s: dict) -> str:
     el, sp = s["el_empirical"], s["spread"]
     return (
         "**From expected loss to a price.** Investors want more than the expected loss: they are paid for "
-        "the uncertainty in the model, for tying up capital and for the chance of losing everything in one "
+        "the uncertainty in the model, for putting capital at risk and for the chance of losing everything in one "
         "year. Catastrophe bonds have often paid a spread of roughly 2–4 times expected loss.\n\n"
         rf"$$2 \times {_pct_tex(el)} = {_pct_tex(sp[2])} \qquad 4 \times {_pct_tex(el)} = {_pct_tex(sp[4])}$$"
         "\n\n"
