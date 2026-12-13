@@ -4,6 +4,8 @@ The map component doesn't render under AppTest (it returns no drawings), so
 these cover presets, controls, metrics, saved boxes and the Live tab (with the
 USGS feed replaced by a fixture), not drawing.
 """
+import json
+
 import pandas as pd
 import pytest
 import streamlit as st
@@ -304,3 +306,33 @@ def test_glossary_search():
     at.text_input(key="glossary_query").set_value("basis").run()
     assert "Basis risk" in at.table[0].value.index
     assert len(at.table[0].value) < len(GLOSSARY)
+
+
+def click_replay(at, row):
+    """Press a row's Replay button. AppTest can't click a ButtonColumn, so send the click the browser would send
+    (a one-run string trigger) through AppTest's private runner."""
+    df = at.dataframe[0]
+    states = at._tree.get_widget_states()
+    ws = states.widgets.add()
+    ws.id = df.proto.button_click_widgets["Replay"]
+    ws.string_trigger_value.data = json.dumps({"row": row, "label": "Replay"})
+    at._run(states)
+    assert not at.exception, at.exception
+
+
+def dialog_titles(at):
+    return [m.value for m in at.markdown if m.value.startswith("### ")]
+
+
+def test_storm_replay_dialog():
+    at = run()
+    storm = at.dataframe[0].value.iloc[0]
+    click_replay(at, 0)
+    assert dialog_titles(at) == [f"### {storm['Storm']} {storm['Date (UTC)'][:4]}"]
+    assert {"Wind", "Centre in the box", "Trigger"} <= {m.label for m in at.metric}
+    step = at.select_slider(key="replay_step")
+    step.set_value(step.options[-1]).run()  # moving the slider reruns only the dialog
+    assert not at.exception, at.exception
+    assert metric(at, "Trigger") == "reached" and dialog_titles(at)
+    at.run()  # the click is a one-run trigger: an unrelated rerun doesn't reopen the dialog
+    assert not dialog_titles(at) and "Wind" not in {m.label for m in at.metric}
