@@ -19,10 +19,21 @@ def _pct_tex(x: float) -> str:
     return _pct(x).replace("%", r"\%")
 
 
+def how_often(rate: float) -> str:
+    """A positive annual rate in words: '1 in 10 years', or 'about 2.5 per year' once it is at least one a year
+    (a return period under a year, such as '1 in 0 years', reads as nonsense)."""
+    if rate >= 1:
+        return f"about {rate:.1f} per year"
+    years = 1 / rate
+    return f"1 in {years:.1f} years" if years < 2 else f"1 in {years:.0f} years"
+
+
 def return_period(rate: float) -> str:
-    """'about 1 in 9.7 years', or a note that nothing triggered."""
+    """'about 1 in 9.7 years', 'about 2.5 triggers per year', or a note that nothing triggered."""
     if rate <= 0:
         return "no trigger in this window, so no return period can be estimated"
+    if rate >= 1:
+        return f"about {rate:.1f} triggers per year"
     years = 1 / rate
     return f"about 1 in {years:.1f} years" if years < 20 else f"about 1 in {years:.0f} years"
 
@@ -58,14 +69,14 @@ def confidence_interval(s: dict) -> str:
              rf"{_frac(rf'\chi^2_{{0.025}}({2 * n})', 2 * T)} = {lo:.3f}$")
     upper = (rf"$\lambda_{{hi}} = {_frac(r'\chi^2_{0.975}(2n+2)', '2T')} = "
              rf"{_frac(rf'\chi^2_{{0.975}}({2 * n + 2})', 2 * T)} = {hi:.3f}$")
-    ret = (f"between 1 in {1 / hi:.0f} and 1 in {1 / lo:.0f} years" if lo > 0
-           else f"rarer than 1 in {1 / hi:.0f} years, or it could be far rarer")
+    ret = (f"between {how_often(hi)} and {how_often(lo)}" if lo > 0
+           else f"rarer than {how_often(hi)}, or it could be far rarer")
     return (
         "**Why a range.** With only "
         f"{n} event{'s' if n != 1 else ''}, chance alone could have given a few more or a few fewer. "
         "The 95% interval is the range of true rates that could plausibly have produced this record.\n\n"
         f"- Lower: {lower}\n- Upper: {upper}\n\n"
-        f"So the true return period is plausibly {ret}. "
+        f"So the true rate is plausibly {ret}. "
         "This is the exact (Garwood) Poisson interval. Fewer events or a shorter window make it wider: "
         "try a later start year and watch it grow."
     )

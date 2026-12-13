@@ -60,3 +60,17 @@ def test_zero_events_does_not_divide_by_zero():
 def test_triggering_events_window():
     text = explain.triggering_events(THREE_IN_TEN, 9, "storms that crossed the box")
     assert "2010 − 2001 + 1 = **10 years**" in text and "9 storms" in text
+
+
+def test_more_than_one_a_year_reads_per_year():
+    s = summary([(y, 1.0) for y in range(2001, 2011) for _ in range(3)])  # 30 events in 10 years
+    assert s["rate_lo"] > 1
+    assert "about 3.0 triggers per year" in explain.annual_rate(s).lower()
+    ci = explain.confidence_interval(s)
+    assert "1 in 0 years" not in ci and f"between about {s['rate_hi']:.1f} per year and about" in ci
+
+
+def test_how_often():
+    assert explain.how_often(0.1) == "1 in 10 years"
+    assert explain.how_often(0.8) == "1 in 1.2 years"
+    assert explain.how_often(2.5) == "about 2.5 per year"
